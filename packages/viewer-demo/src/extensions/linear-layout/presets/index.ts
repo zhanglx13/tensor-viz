@@ -1,4 +1,5 @@
-import { PRESET_GPU_ARCHS } from './gpu-archs.js';
+import { AMD_PRESET_DEFINITIONS } from './amd.js';
+import { GPU_ARCHS_CDNA, PRESET_GPU_ARCHS } from './gpu-archs.js';
 import { LDMATRIX_PRESET_DEFINITIONS } from './ldmatrix.js';
 import { MMA_PRESET_DEFINITIONS } from './mma.js';
 import { STMATRIX_PRESET_DEFINITIONS } from './stmatrix.js';
@@ -77,6 +78,24 @@ const NVIDIA_PRESET_DEFINITIONS = [
     ...WGMMA_PRESET_DEFINITIONS,
 ];
 
+// AMD families override only the `gpuArch` selector so the dropdown shows
+// gfx_* values instead of sm_* when an AMD preset matches. Other selector
+// concepts (instruction, matrixSize, dtype, operand) are reused from
+// DEFAULT_PRESET_FIELDS unchanged. Add an AMD-specific field here only when a
+// real selector concept (e.g. waveSize) cannot be expressed by reusing one of
+// the shared fields.
+const AMD_PRESET_FIELDS = [
+    {
+        key: 'gpuArch',
+        label: 'GPU Arch',
+        placeholder: 'Type GPU arch',
+        order: 10,
+        required: true,
+        values: [...GPU_ARCHS_CDNA],
+    },
+] satisfies ComposeLayoutPresetFieldDefinition[];
+
 export const COMPOSE_LAYOUT_PRESET_FAMILIES = [
     { fields: DEFAULT_PRESET_FIELDS, presets: NVIDIA_PRESET_DEFINITIONS },
+    { fields: AMD_PRESET_FIELDS, presets: AMD_PRESET_DEFINITIONS },
 ] satisfies ComposeLayoutPresetFamily[];

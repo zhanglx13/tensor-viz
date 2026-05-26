@@ -195,8 +195,8 @@ describe('compose layout helpers', () => {
             trans: '',
             major: '',
         })).toMatchObject({
-            gpuArchs: ['sm_70', 'sm_75', 'sm_80', 'sm_90', 'sm_90a', 'sm_100', 'sm_100a', 'sm_100f', 'sm_110', 'sm_110a', 'sm_110f', 'sm_120', 'sm_120a', 'sm_120f'],
-            instructions: ['mma', 'swizzle', 'ldmatrix', 'stmatrix', 'wgmma'],
+            gpuArchs: ['sm_70', 'sm_75', 'sm_80', 'sm_90', 'sm_90a', 'sm_100', 'sm_100a', 'sm_100f', 'sm_110', 'sm_110a', 'sm_110f', 'sm_120', 'sm_120a', 'sm_120f', 'gfx90a', 'gfx942', 'gfx950'],
+            instructions: ['mma', 'swizzle', 'ldmatrix', 'stmatrix', 'wgmma', 'mfma'],
         });
         expect(composeLayoutPresetOptions({
             gpuArch: '',

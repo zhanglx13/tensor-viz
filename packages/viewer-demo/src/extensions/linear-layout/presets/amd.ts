@@ -19,21 +19,8 @@ import type { ComposeLayoutPresetDefinition } from './types.js';
 // equal, because they are distinct selector outcomes in the UI.
 // A/B operand entries carry the input dtype; C/D entries carry the
 // accumulator dtype. This matches how MMA b8/s32 entries are split in mma.ts.
-//
-// SKELETON STATUS:
-// Only one matrix-size group is wired up here: `mfma_32x32x8_f16`
-// (V_MFMA_F32_32x32x8F16). It exists so the AMD family has an end-to-end
-// catalog entry that exercises the preset widget, parser, and uniqueness
-// invariants. The basis rows are PLACEHOLDERS chosen to give the correct
-// output-tile shape so the parser produces a 32x8 (A) / 8x32 (B) / 32x32
-// (C, D) tensor and the catalog tests pass. They are NOT the verified AMD
-// MFMA lane/register mapping. Replace them with values derived from the
-// authoritative sources before this entry should be considered shippable:
-//   - upstream Triton third_party/amd MFMA encoding (see
-//     `third_party/amd/lib/TritonAMDGPUTransforms/AccelerateAMDMatmul.cpp`
-//     and the MFMA encoding attributes in
-//     `third_party/amd/include/Dialect/TritonAMDGPU/`).
-//   - AMD CDNA ISA Reference, Matrix Core sections (V_MFMA_*).
+// For the V_MFMA_F32_32x32x8 family that means C/D appear under dtype='f32'
+// and are shared between the f16 and bf16 input variants.
 //
 // Adding more matrix-size groups:
 // 1. Pick a (matrixSize, input dtype) and add one entry per operand (A, B,
@@ -46,12 +33,37 @@ import type { ComposeLayoutPresetDefinition } from './types.js';
 // 4. Run `npm run test --workspace @tensor-viz/viewer-demo` to confirm the
 //    new selectors are unique and resolvable.
 
+// V_MFMA_F32_32x32x8 family. Same lane/register layout for f16 and bf16
+// inputs because both are 16-bit. 64 lanes hold the full 32x8 A tile (and
+// 8x32 B tile) with 4 input registers per lane; the 32x32 accumulator uses
+// 16 f32 registers per lane.
+//
+// Lane mapping (T) for A/C/D: lane bits 0..4 scan the 32-wide contiguous
+// dimension (M for A; N for C/D), lane bit 5 jumps the strided dimension
+// (K for A, M for C/D) by 4. For B the same pattern is transposed: bits
+// 0..4 walk N; bit 5 jumps K by 4.
+// Register mapping (R) for A/B: 2 input regs span the remaining 2 bits of
+// the K dimension (K=0..3 packed contiguously). For C/D: 4 accumulator regs
+// form VGPR groups of 4 contiguous M rows (R0=M+1, R1=M+2) separated by 8
+// rows (R2=M+8, R3=M+16); combined with lane bit 5 (M+4), all 32 M rows are
+// covered across the 16 registers and 2 lane-halves.
+const MFMA_32X32X8_A_ROWS: Array<[label: string, bases: string]> = [
+    ['T', '[[1,0],[2,0],[4,0],[8,0],[16,0],[0,4]]'],
+    ['R', '[[0,1],[0,2]]'],
+];
+
+const MFMA_32X32X8_B_ROWS: Array<[label: string, bases: string]> = [
+    ['T', '[[0,1],[0,2],[0,4],[0,8],[0,16],[4,0]]'],
+    ['R', '[[1,0],[2,0]]'],
+];
+
+const MFMA_32X32X8_CD_ROWS: Array<[label: string, bases: string]> = [
+    ['T', '[[0,1],[0,2],[0,4],[0,8],[0,16],[4,0]]'],
+    ['R', '[[1,0],[2,0],[8,0],[16,0]]'],
+];
+
 export const AMD_PRESET_DEFINITIONS = [
-    // V_MFMA_F32_32x32x8F16 — A operand.
-    // Logical tile: 32x8 f16. Distributed across one wave64 plus 4 f16
-    // registers per lane (64 lanes * 4 regs = 256 elements = 32 * 8).
-    // Bit budget: log2(32) + log2(8) = 5 + 3 = 8 output bits, split across
-    // 6 T bits + 2 R bits.
+    // V_MFMA_F32_32x32x8F16 — f16 input, f32 accumulator.
     {
         name: 'mfma_32x32x8_A_f16',
         facets: {
@@ -63,22 +75,8 @@ export const AMD_PRESET_DEFINITIONS = [
         },
         signature: '[T,R] -> [M,K]',
         inputName: 'Hardware Layout',
-        comments: [
-            'V_MFMA_F32_32x32x8F16 A operand. Wave64 holds the full 32x8 A tile with 4 f16 registers per lane.',
-            'PLACEHOLDER bases: output shape is correct but the lane/register assignment is NOT the real AMD MFMA mapping.',
-            'TODO: replace T and R rows with the verified mapping from Triton third_party/amd or AMD CDNA ISA tables.',
-        ],
-        rows: [
-            // TODO: real T = lane-bit -> (M, K) for V_MFMA_F32_32x32x8F16 A operand.
-            ['T', '[[1,0],[2,0],[4,0],[8,0],[16,0],[0,1]]'],
-            // TODO: real R = register-bit -> (M, K) for V_MFMA_F32_32x32x8F16 A operand.
-            ['R', '[[0,2],[0,4]]'],
-        ],
+        rows: MFMA_32X32X8_A_ROWS,
     },
-
-    // V_MFMA_F32_32x32x8F16 — B operand.
-    // Logical tile: 8x32 f16. Same bit budget as A (8 bits, 6 T + 2 R) but
-    // mapped to [K, N] instead of [M, K].
     {
         name: 'mfma_32x32x8_B_f16',
         facets: {
@@ -90,24 +88,10 @@ export const AMD_PRESET_DEFINITIONS = [
         },
         signature: '[T,R] -> [K,N]',
         inputName: 'Hardware Layout',
-        comments: [
-            'V_MFMA_F32_32x32x8F16 B operand. Wave64 holds the full 8x32 B tile with 4 f16 registers per lane.',
-            'PLACEHOLDER bases: output shape is correct but the lane/register assignment is NOT the real AMD MFMA mapping.',
-            'TODO: replace T and R rows with the verified mapping from Triton third_party/amd or AMD CDNA ISA tables.',
-        ],
-        rows: [
-            // TODO: real T = lane-bit -> (K, N) for V_MFMA_F32_32x32x8F16 B operand.
-            ['T', '[[1,0],[2,0],[4,0],[0,1],[0,2],[0,4]]'],
-            // TODO: real R = register-bit -> (K, N) for V_MFMA_F32_32x32x8F16 B operand.
-            ['R', '[[0,8],[0,16]]'],
-        ],
+        rows: MFMA_32X32X8_B_ROWS,
     },
-
-    // V_MFMA_F32_32x32x8F16 — C accumulator (f32 inputs).
-    // Logical tile: 32x32 f32. 64 lanes * 16 accumulator registers per lane
-    // = 1024 elements = 32 * 32.
-    // Bit budget: log2(32) + log2(32) = 5 + 5 = 10 output bits, split across
-    // 6 T bits + 4 R bits.
+    // C and D accumulator entries are shared between the f16 and bf16 input
+    // variants because both MFMA forms produce an f32 32x32 accumulator.
     {
         name: 'mfma_32x32x8_C_f32',
         facets: {
@@ -119,22 +103,8 @@ export const AMD_PRESET_DEFINITIONS = [
         },
         signature: '[T,R] -> [M,N]',
         inputName: 'Hardware Layout',
-        comments: [
-            'V_MFMA_F32_32x32x8F16 accumulator (C). 16 f32 accumulator registers per lane across wave64.',
-            'PLACEHOLDER bases: output shape is correct but the lane/register assignment is NOT the real AMD MFMA mapping.',
-            'TODO: replace T and R rows with the verified mapping; mind the 4-row VGPR groups that real MFMA accumulators use.',
-        ],
-        rows: [
-            // TODO: real T = lane-bit -> (M, N) for V_MFMA_F32_32x32x8F16 accumulator.
-            ['T', '[[1,0],[2,0],[4,0],[8,0],[16,0],[0,1]]'],
-            // TODO: real R = register-bit -> (M, N) for V_MFMA_F32_32x32x8F16 accumulator.
-            ['R', '[[0,2],[0,4],[0,8],[0,16]]'],
-        ],
+        rows: MFMA_32X32X8_CD_ROWS,
     },
-
-    // V_MFMA_F32_32x32x8F16 — D output. Same shape and (in practice) same
-    // basis as C. Kept as a separate selector outcome so the UI matches the
-    // instruction's nominal (A, B, C, D) operand set.
     {
         name: 'mfma_32x32x8_D_f32',
         facets: {
@@ -146,16 +116,36 @@ export const AMD_PRESET_DEFINITIONS = [
         },
         signature: '[T,R] -> [M,N]',
         inputName: 'Hardware Layout',
-        comments: [
-            'V_MFMA_F32_32x32x8F16 output (D). Mirrors the C accumulator layout for this instruction.',
-            'PLACEHOLDER bases: output shape is correct but the lane/register assignment is NOT the real AMD MFMA mapping.',
-            'TODO: replace T and R rows with the verified mapping; usually identical to the C entry above.',
-        ],
-        rows: [
-            // TODO: real T = lane-bit -> (M, N) for V_MFMA_F32_32x32x8F16 output.
-            ['T', '[[1,0],[2,0],[4,0],[8,0],[16,0],[0,1]]'],
-            // TODO: real R = register-bit -> (M, N) for V_MFMA_F32_32x32x8F16 output.
-            ['R', '[[0,2],[0,4],[0,8],[0,16]]'],
-        ],
+        rows: MFMA_32X32X8_CD_ROWS,
+    },
+
+    // V_MFMA_F32_32x32x8BF16 — bf16 input, identical lane/register layout
+    // to the f16 variant. Only A and B are listed; C/D live under dtype=f32
+    // above and cover both input variants.
+    {
+        name: 'mfma_32x32x8_A_bf16',
+        facets: {
+            gpuArch: [...GPU_ARCHS_CDNA],
+            instruction: 'mfma',
+            matrixSize: 'm32n32k8',
+            dtype: 'bf16',
+            operand: 'A',
+        },
+        signature: '[T,R] -> [M,K]',
+        inputName: 'Hardware Layout',
+        rows: MFMA_32X32X8_A_ROWS,
+    },
+    {
+        name: 'mfma_32x32x8_B_bf16',
+        facets: {
+            gpuArch: [...GPU_ARCHS_CDNA],
+            instruction: 'mfma',
+            matrixSize: 'm32n32k8',
+            dtype: 'bf16',
+            operand: 'B',
+        },
+        signature: '[T,R] -> [K,N]',
+        inputName: 'Hardware Layout',
+        rows: MFMA_32X32X8_B_ROWS,
     },
 ] satisfies ComposeLayoutPresetDefinition[];
